@@ -505,11 +505,17 @@ func (d *Behavior) report(addr netip.Addr, s *series, f feat, byDuration bool, p
 	}
 	if k, w := s.top.Top(); k.IsValid() && w >= s.total/4 {
 		a.Peer, a.PeerAddr = k.String(), k
-		if f == featUpload {
-			a.Summary += fmt.Sprintf(", at least %.0f%% of it went to %s", math.Min(100*w/s.total, 100), k)
-		} else {
-			a.Summary += fmt.Sprintf(", at least %.0f%% of them came from %s", math.Min(100*w/s.total, 100), k)
+		// Le compte du correspondant principal est une borne basse (voir sketch.Heavy) : d'où « au moins ».
+		share := fmt.Sprintf("at least %.0f%%", 100*w/s.total)
+		if w >= 0.995*s.total {
+			share = "all"
 		}
+		if f == featUpload {
+			a.Summary += fmt.Sprintf(", %s of it went to %s", share, k)
+		} else {
+			a.Summary += fmt.Sprintf(", %s of them came from %s", share, k)
+		}
+		a.Details["top_peer_share"] = math.Round(math.Min(w/s.total, 1)*100) / 100
 	}
 	a.Summary += " (judged against its " + basis + ")"
 	d.env.raise(a)

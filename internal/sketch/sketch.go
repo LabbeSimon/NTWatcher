@@ -20,8 +20,9 @@ func Mix64(x uint64) uint64 {
 	return x
 }
 
-// HashAddr hache une adresse IP. La graine est tirée au démarrage : sans elle, quelqu'un qui connaît la fonction
-// pourrait choisir des adresses qui se confondent et faire mentir les compteurs.
+// HashAddr hache une adresse IP. La graine vient de la configuration : avec une valeur que lui seul connaît,
+// l'exploitant empêche quelqu'un qui connaît la fonction de choisir des adresses qui se confondent pour faire mentir
+// les compteurs. La valeur d'origine est fixe, pour qu'un rejeu donne deux fois les mêmes alertes.
 func HashAddr(a netip.Addr, seed uint64) uint64 {
 	b := a.As16()
 	hi := binary.BigEndian.Uint64(b[:8])
