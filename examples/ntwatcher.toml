@@ -31,12 +31,16 @@ disable = []
 scan_external = false
 # Destination ports whose regularity is expected and not worth a beacon alert.
 beacon_ignore_ports = [123]
+# A regular rendezvous is reported when it is discovered, then again after
+# this long if it is still there and no ignore rule covers it.
+beacon_repeat = "7d"
 # An exporter silence shorter than this is never reported.
 silence_after = "3m"
 # Local hosts tracked at most.
 max_hosts = 20000
 # Seed of the hashes and of the tie-breaking draws. Keeping it fixed makes a
-# replay reproduce the same alerts.
+# replay reproduce the same alerts; a value of your own makes the hashes
+# impossible to predict from outside.
 seed = 1
 
 [alerts]

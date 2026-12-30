@@ -23,6 +23,10 @@ import (
 // Tout ce qui est régulier n'est pas hostile : une synchronisation d'horloge, une sonde de supervision, un objet
 // connecté qui interroge son nuage le sont aussi. Le détecteur dit ce qui est périodique et vers qui ; les règles
 // d'exclusion servent à ranger ce qu'on reconnaît.
+//
+// Une balise est un état plus qu'un événement : c'est son apparition qui est une nouvelle. Elle est donc signalée
+// quand elle est découverte, puis rappelée de loin en loin tant qu'elle dure (Options.BeaconRepeatMs), et non chaque
+// jour : un réseau qui compte trente objets connectés n'a pas à recevoir trente alertes quotidiennes.
 type Beacon struct {
 	env     *env
 	chans   map[chanKey]*channel
@@ -46,7 +50,7 @@ type channel struct {
 	n        int // prises de contact reçues ; la prochaine s'écrit en n % beaconRing
 	lastEval int
 	last     int64
-	reported int64 // dernier signalement : une balise connue ne se répète pas avant beaconHoldMs
+	reported int64 // dernier signalement : une balise connue ne se répète pas avant Options.BeaconRepeatMs
 }
 
 const (
@@ -58,7 +62,6 @@ const (
 	beaconBand      = 0.25
 	beaconFFT       = 512
 	beaconMinPeriod = 5.0 // secondes
-	beaconHoldMs    = 24 * 3600_000
 )
 
 func newBeacon(e *env) *Beacon {
@@ -118,8 +121,12 @@ func (d *Beacon) Bin(end int64) {
 			delete(d.chans, k)
 			continue
 		}
-		// Un canal est réexaminé quand il a grossi d'un quart depuis la dernière fois.
-		if c.n >= d.env.BeaconMinEvents && c.n-c.lastEval >= max(4, c.lastEval/4) {
+		// Un canal est réexaminé quand il a grossi d'un quart depuis la dernière fois. Une balise déjà signalée l'est
+		// aussi dès que son rappel est dû, pourvu qu'elle ait donné signe de vie : sans cela, le rappel d'un canal
+		// ancien attendrait des semaines qu'il ait encore grossi d'un quart.
+		grown := c.n >= d.env.BeaconMinEvents && c.n-c.lastEval >= max(4, c.lastEval/4)
+		remind := c.reported != 0 && end-c.reported >= d.env.BeaconRepeatMs && c.n > c.lastEval
+		if grown || remind {
 			due = append(due, k)
 		}
 	}
@@ -134,12 +141,15 @@ func (d *Beacon) Bin(end int64) {
 		c := d.chans[k]
 		c.lastEval = c.n
 		d.tested++
-		if c.reported != 0 && end-c.reported < beaconHoldMs {
+		if c.reported != 0 && end-c.reported < d.env.BeaconRepeatMs {
 			continue
 		}
 		if v, ok := d.evaluate(c); ok && v.p < q {
 			c.reported = end
 			d.report(k, v)
+		} else {
+			// Plus de régularité : le canal n'est plus une balise connue. S'il le redevient, ce sera une découverte.
+			c.reported = 0
 		}
 	}
 }
@@ -251,7 +261,7 @@ func (d *Beacon) report(k chanKey, v verdict) {
 	peer := fmt.Sprintf("%s:%d/%s", k.dst, k.port, flow.ProtoName(k.proto))
 	d.env.raise(&alert.Alert{
 		Detector: "beacon", Severity: sev, Subject: k.src.String(), SubjectAddr: k.src, Peer: peer, PeerAddr: k.dst,
-		HoldMs: beaconHoldMs, Surprise: bits,
+		HoldMs: d.env.BeaconRepeatMs, Surprise: bits,
 		Summary: fmt.Sprintf("contacts this server every %s (jitter %.0f%%), %d times over %s; %d local host(s) use this service",
 			humanDuration(v.period), 100*v.jitter, v.events, humanDuration(v.spanSec), sources),
 		Details: map[string]any{

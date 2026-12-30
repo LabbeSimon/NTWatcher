@@ -127,6 +127,7 @@ budget = 0.25
 disable = ["entropy"]
 scan_external = true
 beacon_ignore_ports = [123, 5353]
+beacon_repeat = "1d"
 silence_after = "10m"
 seed = 42
 
@@ -167,7 +168,7 @@ address = "127.0.0.1:8079"
 		t.Errorf("listen: %+v %v %d", c.Listen, c.Exporters, c.Sampling)
 	}
 	d := c.Detect
-	if len(d.Local) != 1 || d.BinMs != 30_000 || d.Budget != 0.25 || d.Seed != 42 || !d.ScanExternal || d.SilenceMinMs != 600_000 ||
+	if len(d.Local) != 1 || d.BinMs != 30_000 || d.Budget != 0.25 || d.Seed != 42 || !d.ScanExternal || d.SilenceMinMs != 600_000 || d.BeaconRepeatMs != 86_400_000 ||
 		!reflect.DeepEqual(d.Disabled, []string{"entropy"}) || !reflect.DeepEqual(d.BeaconIgnorePorts, []uint16{123, 5353}) {
 		t.Errorf("analysis: %+v", d)
 	}

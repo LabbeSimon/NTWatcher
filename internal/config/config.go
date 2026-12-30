@@ -384,6 +384,7 @@ func Parse(src string) (*Config, error) {
 			c.Detect.BeaconIgnorePorts = append(c.Detect.BeaconIgnorePorts, uint16(p))
 		}
 	}
+	c.Detect.BeaconRepeatMs = s.duration("beacon_repeat", time.Duration(c.Detect.BeaconRepeatMs)*time.Millisecond, time.Hour, 365*24*time.Hour).Milliseconds()
 	c.Detect.SilenceMinMs = s.duration("silence_after", time.Duration(c.Detect.SilenceMinMs)*time.Millisecond, 30*time.Second, 24*time.Hour).Milliseconds()
 	c.Detect.MaxHosts = int(s.integer("max_hosts", int64(c.Detect.MaxHosts), 1, 10_000_000))
 	s.done()

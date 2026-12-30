@@ -31,6 +31,7 @@ type Options struct {
 	BeaconIgnorePorts []uint16 // ports dont la régularité est attendue (NTP)
 	BeaconMinEvents   int
 	BeaconMinSpanMs   int64
+	BeaconRepeatMs    int64 // délai avant de rappeler une balise déjà signalée et toujours là
 
 	SilenceMinMs int64 // en dessous, un silence n'est jamais signalé
 
@@ -44,7 +45,7 @@ func DefaultOptions() Options {
 	local, _ := flow.ParseNets(flow.DefaultLocal)
 	return Options{
 		Local: local, BinMs: 60_000, Budget: 1, Seed: 1,
-		BeaconIgnorePorts: []uint16{123}, BeaconMinEvents: 12, BeaconMinSpanMs: 30 * 60_000,
+		BeaconIgnorePorts: []uint16{123}, BeaconMinEvents: 12, BeaconMinSpanMs: 30 * 60_000, BeaconRepeatMs: 7 * 86_400_000,
 		SilenceMinMs: 3 * 60_000, EntropyMinFlows: 50, MaxHosts: 20000,
 	}
 }
@@ -68,6 +69,9 @@ func (o *Options) fill() {
 	}
 	if o.BeaconMinSpanMs <= 0 {
 		o.BeaconMinSpanMs = d.BeaconMinSpanMs
+	}
+	if o.BeaconRepeatMs <= 0 {
+		o.BeaconRepeatMs = d.BeaconRepeatMs
 	}
 	if o.SilenceMinMs <= 0 {
 		o.SilenceMinMs = d.SilenceMinMs
