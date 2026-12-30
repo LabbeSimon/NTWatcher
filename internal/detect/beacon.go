@@ -220,7 +220,10 @@ func (d *Beacon) evaluate(c *channel) (verdict, bool) {
 		}
 		counts[i]++
 	}
-	if _, k, ln := mathx.FisherG(counts, 4); k > 0 && ln < lnP {
+	// Une raie n'est retenue que si elle correspond au rythme des contacts : trois par cycle au plus. Une machine
+	// qu'on utilise le jour et pas la nuit montre une raie à vingt-quatre heures, faite de dizaines de contacts par
+	// cycle ; c'est le rythme de son propriétaire, pas celui d'une minuterie.
+	if _, k, ln := mathx.FisherG(counts, 4); k > 0 && ln < lnP && len(starts) <= 3*k {
 		lnP, v.test, v.period = ln, "spectral line", total/float64(k)
 	}
 	// Deux tests ont été tentés : la plus petite des deux probabilités est doublée (Bonferroni).

@@ -121,6 +121,15 @@ func (m *Tail) Observe(x float64) {
 	m.cur = insertDesc(m.cur, x, m.K)
 }
 
+// Rotate clôt l'époque en cours sans attendre qu'elle soit pleine. Un appelant qui connaît l'heure s'en sert pour
+// que la mémoire du compteur couvre une durée, et non un nombre d'observations : un jour entier, par exemple, pour
+// une série qui suit le rythme du jour et de la nuit.
+func (m *Tail) Rotate() {
+	m.old, m.cur = m.cur, m.old[:0]
+	m.nOld, m.nCur = m.nCur, 0
+	m.stale = true
+}
+
 // Below compte une observation dont on sait seulement qu'elle n'atteint pas la queue. Elle pèse dans les fréquences
 // sans prendre place parmi les plus grandes valeurs : c'est ce qu'il faut à une série dont la plupart des termes
 // sont nuls, et qui sans cela verrait son seuil buter sur zéro.
