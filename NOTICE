@@ -1,0 +1,7 @@
+NTWatcher
+Copyright 2026 Simon Labbé and the NTWatcher contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product has no dependency outside the Go standard library.
+See THIRD_PARTY.md for what a build and the tests rely on.

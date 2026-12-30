@@ -1,0 +1,55 @@
+# Example systemd unit for NTWatcher.
+#
+#   install -m 755 ntwatcher /usr/local/bin/
+#   install -D -m 644 examples/ntwatcher.toml /etc/ntwatcher/ntwatcher.toml
+#   install -m 644 examples/ntwatcher.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now ntwatcher
+#
+# In /etc/ntwatcher/ntwatcher.toml, set [record] dir = "/var/lib/ntwatcher/flows".
+# Secrets referenced as ${NAME} in the configuration (a webhook address, a
+# token) go in /etc/ntwatcher/env, one NAME=value per line, mode 600.
+
+[Unit]
+Description=NTWatcher, read-only network watcher (NetFlow/IPFIX)
+Documentation=https://github.com/LabbeSimon/NTWatcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ntwatcher run -c /etc/ntwatcher/ntwatcher.toml
+EnvironmentFile=-/etc/ntwatcher/env
+Restart=on-failure
+RestartSec=5
+
+# An unprivileged, throw-away user: the default port (2055) needs no privilege.
+DynamicUser=yes
+StateDirectory=ntwatcher
+StateDirectoryMode=0750
+
+# NTWatcher reads its configuration, writes under /var/lib/ntwatcher, and
+# talks UDP/TCP. It needs nothing else from the machine.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
