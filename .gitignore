@@ -1,0 +1,4 @@
+/bin/
+*.ntwf
+*.ntwf.gz
+/ntwatcher.toml
