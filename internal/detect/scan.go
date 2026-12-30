@@ -67,7 +67,7 @@ func (d *Scan) Name() string { return "scan" }
 // N·e^(−h) fausses alarmes par jour. D'où h = ln(N / budget).
 func (d *Scan) retune() {
 	n := d.pace.perDay(d.env.binsPerDay, scanTrialsFloor)
-	d.walk.H = math.Min(math.Max(math.Log(n/d.env.budget), math.Log(1e3)), math.Log(1e9))
+	d.walk.H = math.Min(math.Max(math.Log(n/d.env.budget("scan")), math.Log(1e3)), math.Log(1e9))
 }
 
 func (d *Scan) Flow(r *flow.Record) {

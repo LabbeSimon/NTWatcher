@@ -78,7 +78,7 @@ func (d *Silence) Flow(r *flow.Record) {
 }
 
 func (d *Silence) Bin(end int64) {
-	q := d.env.budget / d.env.binsPerDay / float64(max(len(d.exp), 1))
+	q := d.env.budget("silence") / d.env.binsPerDay / float64(max(len(d.exp), 1))
 	q = math.Min(math.Max(q, 1e-12), 1e-3)
 	d.q = q
 	addrs := make([]netip.Addr, 0, len(d.exp))

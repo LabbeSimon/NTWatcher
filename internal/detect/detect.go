@@ -94,10 +94,20 @@ type Detector interface {
 type env struct {
 	Options
 	binsPerDay float64
-	budget     float64 // part du budget qui revient à chaque détecteur
-	now        int64   // horloge du moteur
+	shares     map[string]float64 // part du budget qui revient à chaque détecteur actif
+	now        int64              // horloge du moteur
 	mgr        *alert.Manager
 }
+
+// budget renvoie le nombre de fausses alertes par jour qu'un détecteur peut dépenser.
+func (e *env) budget(name string) float64 { return e.Budget * e.shares[name] }
+
+// weights dit comment le budget de fausses alertes se partage. Quatre détecteurs fixent leur seuil par une borne
+// (celle de Lorden pour la marche cumulée, celle de Bonferroni pour les autres) : ils dépensent en pratique bien
+// moins que leur part, et la réduire ne leur coûte presque rien, un bit de surprise ou une tentative de plus. Le
+// détecteur de comportement est au contraire étalonné pour dépenser la sienne, et c'est sur lui que repose la
+// détection la plus difficile, celle d'un envoi inhabituel parmi des envois ordinaires : il reçoit l'essentiel.
+var weights = map[string]float64{"scan": 1, "behavior": 6, "beacon": 1, "entropy": 1, "silence": 1}
 
 func (e *env) raise(a *alert.Alert) {
 	if a.TimeMs == 0 {
@@ -167,14 +177,19 @@ func NewEngine(o Options, mgr *alert.Manager) *Engine {
 		{"entropy", func(e *env) Detector { return newEntropy(e) }},
 		{"silence", func(e *env) Detector { return newSilence(e) }},
 	}
-	on := 0
+	// Le budget de fausses alertes se partage entre les détecteurs actifs, au prorata de leur poids.
+	total := 0.0
 	for _, m := range makers {
 		if !off[m.name] {
-			on++
+			total += weights[m.name]
 		}
 	}
-	// Le budget de fausses alertes se partage à parts égales entre les détecteurs actifs.
-	e.budget = o.Budget / float64(max(on, 1))
+	e.shares = map[string]float64{}
+	for _, m := range makers {
+		if !off[m.name] {
+			e.shares[m.name] = weights[m.name] / total
+		}
+	}
 	eng := &Engine{env: e}
 	for _, m := range makers {
 		if !off[m.name] {

@@ -126,10 +126,11 @@ func TestAttacksAreSeen(t *testing.T) {
 		{"horizontal scan", ev[1], "scan", 3 * time.Minute, func(a alert.Alert) bool { return a.Details["kind"] == "horizontal" }},
 		{"vertical scan", ev[2], "scan", 3 * time.Minute, func(a alert.Alert) bool { return a.Details["kind"] == "vertical" }},
 		{"UDP sweep", ev[3], "behavior", 4 * time.Minute, feature("fanout")},
-		{"slow exfiltration", ev[4], "behavior", 60 * time.Minute, feature("upload")},
+		{"slow exfiltration", ev[4], "behavior", 45 * time.Minute, feature("upload")},
 		{"fast exfiltration", ev[5], "behavior", 8 * time.Minute, feature("upload")},
 		{"SYN flood", ev[6], "behavior", 4 * time.Minute, feature("flows_in")},
 		{"exporter silence", ev[7], "silence", 15 * time.Minute, nil},
+		{"bulk exfiltration", ev[8], "behavior", 20 * time.Minute, feature("upload")},
 	}
 	for _, c := range checks {
 		a, ok := found(out, c.e, c.detector, c.within, c.match)
@@ -160,12 +161,13 @@ func TestAttacksAreSeen(t *testing.T) {
 }
 
 // Un poste de travail qui envoie couramment de gros fichiers et en sort soudain 20 Go : c'est le cas difficile, où
-// le volume seul doit trancher sur une queue lourde. Après trois jours d'histoire il n'est vu qu'une fois sur deux
-// (voir TestPowerStudy) ; après neuf, il l'est, et c'est ce que ce test tient pour acquis.
+// le volume seul doit trancher sur une queue lourde. Avec trois jours d'histoire il faut jusqu'à onze minutes pour
+// le voir (voir TestPowerStudy) ; avec neuf, trois suffisent. Ce test garde aussi un œil sur la durée : dix jours
+// font tourner les époques des compteurs, ce que quatre ne font pas.
 func TestMoreHistoryCatchesBulkExfiltration(t *testing.T) {
 	out := simulate(sim.Options{Seed: 11, Days: 10, Hosts: 25, Attacks: sim.DemoAttacks(10)}, detect.Options{})
 	bulk := out.events[8]
-	a, ok := found(out, bulk, "behavior", 12*time.Minute, func(a alert.Alert) bool { return a.Details["feature"] == "upload" })
+	a, ok := found(out, bulk, "behavior", 6*time.Minute, func(a alert.Alert) bool { return a.Details["feature"] == "upload" })
 	if !ok {
 		describe(t, out)
 		t.Fatal("20 GB leaving a workstation in ten minutes went unnoticed after nine days of history")

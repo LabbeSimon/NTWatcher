@@ -128,7 +128,7 @@ func (d *Beacon) Bin(end int64) {
 	}
 	sort.Slice(due, func(i, j int) bool { return lessKey(due[i], due[j]) })
 	// Chaque canal est examiné plusieurs fois au cours de sa vie : le facteur 10 couvre ces reprises.
-	q := d.env.budget / (10 * float64(len(d.chans)))
+	q := d.env.budget("beacon") / (10 * float64(len(d.chans)))
 	q = math.Min(math.Max(q, 1e-15), 1e-4)
 	for _, k := range due {
 		c := d.chans[k]

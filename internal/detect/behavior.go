@@ -272,7 +272,7 @@ func learn(own, pop *mathx.Tail, settled bool, x, lim float64) {
 func (d *Behavior) Bin(end int64) {
 	d.bins++
 	// Deux marques sont jugées par excursion : chacune reçoit la moitié du seuil (Bonferroni).
-	q := d.pace.q(d.env.budget, d.env.binsPerDay) / 2
+	q := d.pace.q(d.env.budget("behavior"), d.env.binsPerDay) / 2
 	for _, addr := range d.active {
 		h := d.hosts[addr]
 		vals := [featN]float64{h.upload, h.flowsOut, h.peers.Count(), h.flowsIn}
@@ -511,7 +511,7 @@ func (d *Behavior) Stats() map[string]any {
 			ready++
 		}
 	}
-	q := d.pace.q(d.env.budget, d.env.binsPerDay) / 2
+	q := d.pace.q(d.env.budget("behavior"), d.env.binsPerDay) / 2
 	out := map[string]any{
 		"hosts": len(d.hosts), "hosts_with_own_baseline": ready, "peer_group_ready": d.groups[featFlowsOut].vol.Ready(),
 		"excursions": d.excursions, "alerts": d.alerts, "hosts_dropped": d.dropped, "p_threshold": q,

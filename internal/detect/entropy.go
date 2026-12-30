@@ -108,7 +108,7 @@ func (d *Entropy) Bin(end int64) {
 		}
 		top[2+i] = fmt.Sprint(bestPort)
 	}
-	q := d.pace.q(d.env.budget, d.env.binsPerDay)
+	q := d.pace.q(d.env.budget("entropy"), d.env.binsPerDay)
 	d.pace.add(1)
 	limit := q / 8
 	best := 1.0
