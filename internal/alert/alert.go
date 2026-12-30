@@ -156,6 +156,7 @@ type Stats struct {
 	Repeated   uint64 // écartées comme redites
 	Ignored    uint64 // écartées par une règle
 	BelowLevel uint64 // sous la gravité minimale
+	Muted      uint64 // retenues pendant un rejeu
 }
 
 // Manager décide de ce qui mérite d'être dit. Il n'est pas protégé contre les accès concurrents : seul le moteur
@@ -164,10 +165,13 @@ type Manager struct {
 	HoldMs      int64    // silence après une alerte sur le même fait
 	HalfLifeMs  int64    // demi-vie du score de risque
 	MinSeverity Severity // rien n'est envoyé en dessous
-	Rules       []Rule
-	Sinks       []Sink
-	OnError     func(error)
-	Stats       Stats
+	// Mute retient les alertes sans les oublier : elles comptent pour les redites et pour le risque, mais ne partent
+	// pas. C'est ce qu'il faut pendant qu'on rejoue des flux anciens pour réapprendre le réseau.
+	Mute    bool
+	Rules   []Rule
+	Sinks   []Sink
+	OnError func(error)
+	Stats   Stats
 
 	last map[string]memo
 	risk map[string]risk
@@ -233,6 +237,10 @@ func (m *Manager) Raise(a *Alert) bool {
 	a.Surprise = math.Round(a.Surprise*10) / 10
 	a.Time = time.UnixMilli(a.TimeMs).UTC().Format(time.RFC3339)
 
+	if m.Mute {
+		m.Stats.Muted++
+		return false
+	}
 	if a.Severity < m.MinSeverity {
 		m.Stats.BelowLevel++
 		return false

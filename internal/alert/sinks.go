@@ -18,6 +18,19 @@ import (
 	"time"
 )
 
+// Filter ne laisse passer vers une sortie que les alertes d'une gravité suffisante.
+type Filter struct {
+	Sink
+	Min Severity
+}
+
+func (f Filter) Send(a *Alert) error {
+	if a.Severity < f.Min {
+		return nil
+	}
+	return f.Sink.Send(a)
+}
+
 // WriterSink écrit une alerte par ligne, en texte ou en JSON.
 type WriterSink struct {
 	mu     sync.Mutex

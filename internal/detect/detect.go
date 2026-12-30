@@ -218,6 +218,22 @@ func (e *Engine) Tick(now int64) {
 	e.env.now = now
 }
 
+// Resume recale l'horloge sur now sans fermer les fenêtres intermédiaires. C'est ce qu'il faut après avoir rejoué
+// des flux anciens : entre le dernier flux enregistré et maintenant, personne n'écoutait, et ce trou n'est pas un
+// silence du réseau.
+func (e *Engine) Resume(now int64) {
+	if now <= e.env.now {
+		return
+	}
+	e.env.now = now
+	e.cur, e.open = now/e.env.BinMs, true
+	for _, d := range e.dets {
+		if r, ok := d.(interface{ Resume(now int64) }); ok {
+			r.Resume(now)
+		}
+	}
+}
+
 // Now renvoie l'horloge du moteur, en ms.
 func (e *Engine) Now() int64 { return e.env.now }
 

@@ -96,23 +96,6 @@ func TestQuietNetworkStaysQuiet(t *testing.T) {
 	}
 }
 
-func attacks() []sim.Attack {
-	d3 := 3 * day
-	return []sim.Attack{
-		{Kind: "beacon", At: d3 + 1*time.Hour, Host: 4, Period: 5 * time.Minute, Jitter: 0.2, Duration: 8 * time.Hour},
-		{Kind: "scan", At: d3 + 10*time.Hour, Host: 0, Count: 500, Rate: 20},
-		{Kind: "portscan", At: d3 + 11*time.Hour, Host: 1, Count: 1000, Rate: 50},
-		{Kind: "sweep", At: d3 + 12*time.Hour, Host: 2, Count: 3000, Rate: 100},
-		{Kind: "exfil", At: d3 + 13*time.Hour, Host: 9, Bytes: 3e9, Duration: 2 * time.Hour},
-		// Un objet connecté qui n'envoie d'ordinaire que quelques kilo-octets se met à déverser 2 Go.
-		{Kind: "exfil", At: d3 + 14*time.Hour, Host: 6, Bytes: 2e9, Duration: 10 * time.Minute},
-		{Kind: "flood", At: d3 + 16*time.Hour, Host: 8, Count: 5000, Rate: 200, Duration: 2 * time.Minute},
-		{Kind: "silence", At: d3 + 20*time.Hour, Duration: 20 * time.Minute},
-		// Un poste de travail, qui envoie couramment des fichiers de plusieurs centaines de mégaoctets, en sort 20 Go.
-		{Kind: "exfil", At: d3 + 18*time.Hour, Host: 5, Bytes: 20e9, Duration: 10 * time.Minute},
-	}
-}
-
 // found cherche une alerte du détecteur donné sur la machine donnée, entre le début de l'attaque et le délai.
 func found(out outcome, e sim.Event, detector string, within time.Duration, match func(alert.Alert) bool) (alert.Alert, bool) {
 	for _, a := range out.alerts {
@@ -125,7 +108,7 @@ func found(out outcome, e sim.Event, detector string, within time.Duration, matc
 }
 
 func TestAttacksAreSeen(t *testing.T) {
-	out := simulate(sim.Options{Seed: 11, Days: 4, Hosts: 25, Attacks: attacks()}, detect.Options{})
+	out := simulate(sim.Options{Seed: 11, Days: 4, Hosts: 25, Attacks: sim.DemoAttacks(4)}, detect.Options{})
 	describe(t, out)
 	ev := out.events
 	feature := func(name string) func(alert.Alert) bool {

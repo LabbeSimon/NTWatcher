@@ -446,3 +446,24 @@ func (s *sim) launch(i int, t float64) {
 	}
 	e.EndMs = s.o.StartMs + int64(last*1000)
 }
+
+// DemoAttacks renvoie la série d'attaques de démonstration, placée sur le dernier jour d'une simulation de days
+// jours : les jours qui précèdent laissent aux détecteurs le temps d'apprendre le réseau.
+func DemoAttacks(days float64) []Attack {
+	d := time.Duration((days - 1) * float64(24*time.Hour))
+	return []Attack{
+		// Un implant rappelle son serveur toutes les cinq minutes, à 20 % près.
+		{Kind: "beacon", At: d + 1*time.Hour, Host: 4, Period: 5 * time.Minute, Jitter: 0.2, Duration: 8 * time.Hour},
+		{Kind: "scan", At: d + 10*time.Hour, Host: 0, Count: 500, Rate: 20},
+		{Kind: "portscan", At: d + 11*time.Hour, Host: 1, Count: 1000, Rate: 50},
+		{Kind: "sweep", At: d + 12*time.Hour, Host: 2, Count: 3000, Rate: 100},
+		// 3 Go qui sortent lentement, à un débit que rien ne distingue d'un envoi ordinaire.
+		{Kind: "exfil", At: d + 13*time.Hour, Host: 9, Bytes: 3e9, Duration: 2 * time.Hour},
+		// Un objet connecté qui n'envoie d'ordinaire que quelques kilo-octets se met à déverser 2 Go.
+		{Kind: "exfil", At: d + 14*time.Hour, Host: 6, Bytes: 2e9, Duration: 10 * time.Minute},
+		{Kind: "flood", At: d + 16*time.Hour, Host: 8, Count: 5000, Rate: 200, Duration: 2 * time.Minute},
+		{Kind: "silence", At: d + 20*time.Hour, Duration: 20 * time.Minute},
+		// Un poste de travail, qui envoie couramment des fichiers de plusieurs centaines de mégaoctets, en sort 20 Go.
+		{Kind: "exfil", At: d + 18*time.Hour, Host: 5, Bytes: 20e9, Duration: 10 * time.Minute},
+	}
+}

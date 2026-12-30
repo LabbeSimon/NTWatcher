@@ -1,0 +1,91 @@
+# NTWatcher configuration.
+#
+# Every setting is optional: the values below are the defaults unless noted.
+# The file is a small subset of TOML; an unknown key is an error, not a
+# silently ignored setting.
+
+[listen]
+# UDP address receiving NetFlow v5, NetFlow v9 and IPFIX (all on the same port).
+address = ":2055"
+# Exporters allowed to send flows. Empty: any source is accepted.
+# exporters = ["192.168.1.1", "10.0.0.0/24"]
+exporters = []
+# Force a sampling rate (1 in N) when the exporter samples but does not say so.
+# 0: trust what the exporter announces.
+sampling = 0
+
+[network]
+# What counts as "inside". Hosts in these networks get a behaviour profile and
+# a risk score; everything else is "the outside".
+local = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"]
+
+[analysis]
+# Width of an analysis window.
+window = "60s"
+# False alarms you accept per day, all detectors together. This is the only
+# sensitivity setting: every alert threshold is derived from it.
+budget = 1.0
+# Detectors to turn off: scan, behavior, beacon, entropy, silence.
+disable = []
+# Also report scans coming from the outside (noisy on an Internet-facing link).
+scan_external = false
+# Destination ports whose regularity is expected and not worth a beacon alert.
+beacon_ignore_ports = [123]
+# An exporter silence shorter than this is never reported.
+silence_after = "3m"
+# Local hosts tracked at most.
+max_hosts = 20000
+# Seed of the hashes and of the tie-breaking draws. Keeping it fixed makes a
+# replay reproduce the same alerts.
+seed = 1
+
+[alerts]
+# Nothing below this severity is sent: info, low, medium, high or critical.
+min_severity = "info"
+# Silence after an alert about the same fact, unless it gets worse.
+hold = "1h"
+# The risk score of a host halves over this period.
+risk_half_life = "6h"
+# Alerts to drop: "detector subject [peer]", where subject and peer are an
+# address, a network or *, and detector may be *.
+# ignore = ["beacon 192.168.1.30 *", "behavior 192.168.1.24", "* 192.168.1.5 203.0.113.0/24"]
+ignore = []
+
+# One [[output]] block per destination. Without any, alerts go to stdout as text.
+[[output]]
+type = "stdout"
+format = "text"            # text or json
+
+# [[output]]
+# type = "file"
+# path = "/var/log/ntwatcher/alerts.jsonl"
+# format = "json"
+
+# [[output]]
+# type = "webhook"
+# url = "${NTWATCHER_WEBHOOK}"   # read from the environment, so the secret stays out of this file
+# format = "discord"             # json, text, discord or slack
+# min_severity = "medium"
+# headers = { Authorization = "Bearer ${NTWATCHER_TOKEN}" }
+
+# [[output]]
+# type = "syslog"
+# target = "udp://192.0.2.10:514"   # or tcp://host:514, unixgram:///dev/log
+
+[record]
+# Directory where received flows are kept, one file per hour. Empty: flows are
+# not kept. Recorded flows can be queried, replayed, and are used to relearn
+# the network when NTWatcher restarts.
+dir = ""
+# Files older than this are removed. 0: keep everything.
+keep_days = 7
+# Oldest files are removed beyond this total size. 0: no limit.
+max_size = "2GB"
+# On start, replay this much recorded traffic (alerts muted) so that baselines
+# are already in place. 0: start from scratch.
+warm_start = "3d"
+
+[status]
+# Read-only HTTP interface: /healthz, /api/status, /api/alerts, /api/risk,
+# /metrics. Empty: disabled. Keep it on a trusted address.
+address = ""

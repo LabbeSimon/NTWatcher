@@ -108,6 +108,13 @@ func (d *Silence) Bin(end int64) {
 	}
 }
 
+// Resume repart de now : le temps pendant lequel NTWatcher n'écoutait pas n'est le silence de personne.
+func (d *Silence) Resume(now int64) {
+	for _, x := range d.exp {
+		x.last, x.silent = now, false
+	}
+}
+
 func (d *Silence) Stats() map[string]any {
 	silent := 0
 	for _, x := range d.exp {
