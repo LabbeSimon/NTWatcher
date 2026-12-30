@@ -143,6 +143,7 @@ const (
 	markKappa  = 20   // poids de l'a priori du groupe, en excès
 	runGap     = 2    // fenêtres sous le seuil qui ferment une excursion
 	popPenalty = 0.01
+	bigRatio   = 100 // dépassement de l'habitude qui vaut au moins la gravité moyenne
 	// baseStep : pas du niveau courant, en logarithme par fenêtre active. À 0,02, il suit une variation d'un
 	// facteur trois par heure et met cinq heures à rejoindre un palier cent fois plus haut.
 	baseStep   = 0.02
@@ -485,12 +486,22 @@ func (d *Behavior) report(addr netip.Addr, s *series, f feat, byDuration bool, p
 	case featFlowsIn:
 		did, doing = "received %s flows in %s", "has been receiving flows above its usual rate for %s (%s so far)"
 	}
+	ratio := s.total / usual
 	if byDuration {
+		ratio = length / usual
 		a.Summary = fmt.Sprintf(doing+"; such bursts rarely last more than %s", took, amount(s.total), humanDuration(usual*binSec))
 		a.Details["trigger"], a.Details["usual_high_s"] = "duration", round1(usual*binSec)
 	} else {
 		a.Summary = fmt.Sprintf(did+"; its bursts rarely exceed %s", amount(s.total), took, amount(usual))
 		a.Details["trigger"], a.Details["usual_high"] = "volume", math.Round(usual)
+	}
+	// Une alerte dit deux choses : à quel point le fait est improbable, et de combien il dépasse l'habitude. La
+	// statistique est prudente sur les queues lourdes, et classe à peine au-delà du seuil un envoi pourtant cent
+	// fois plus gros que les pointes ordinaires de la machine : l'ampleur lui vaut alors au moins la gravité moyenne.
+	// La gravité est une présentation, elle ne décide jamais de l'existence d'une alerte.
+	a.Details["times_usual_high"] = round1(ratio)
+	if ratio >= bigRatio && a.Severity < alert.Medium {
+		a.Severity = alert.Medium
 	}
 	if k, w := s.top.Top(); k.IsValid() && w >= s.total/4 {
 		a.Peer, a.PeerAddr = k.String(), k
