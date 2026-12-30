@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Interoperability check against softflowd, the exporter behind the NetFlow
-# packages of pfSense and OPNsense. From the root of the repository:
+# Interoperability check against softflowd, the exporter shipped as the NetFlow
+# package of pfSense. From the root of the repository:
 #
 #   docker build -f test/interop/softflowd/Dockerfile -t ntwatcher-interop .
 #   docker run --rm --network none --cap-add NET_RAW --cap-add NET_ADMIN ntwatcher-interop
@@ -11,7 +11,7 @@
 FROM golang:1.24-trixie AS build
 WORKDIR /src
 COPY . .
-RUN go build -o /out/ ./cmd/ntwatcher
+RUN CGO_ENABLED=0 go build -o /out/ ./cmd/ntwatcher
 
 FROM debian:trixie-slim
 RUN apt-get update \
