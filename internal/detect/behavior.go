@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package detect
+
+import (
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"net/netip"
+
+	"github.com/LabbeSimon/NTWatcher/internal/alert"
+	"github.com/LabbeSimon/NTWatcher/internal/flow"
+	"github.com/LabbeSimon/NTWatcher/internal/mathx"
+	"github.com/LabbeSimon/NTWatcher/internal/sketch"
+)
+
+// Behavior compare chaque machine locale à sa propre histoire.
+//
+// À chaque fenêtre, quatre grandeurs sont relevées par machine : les octets envoyés hors du réseau local, le
+// nombre de flux émis, le nombre de correspondants distincts et le nombre de flux reçus. Les volumes sont pris en
+// logarithme : le trafic est à queue lourde, et c'est le rapport entre deux volumes qui a un sens, pas leur écart.
+//
+// Juger chaque fenêtre isolément serait une erreur, pour deux raisons. Les fenêtres voisines se ressemblent, ce qui
+// ruine l'indépendance que suppose la théorie des valeurs extrêmes. Et un envoi qui dure dix minutes n'est pas dix
+// fois un envoi d'une minute : c'est un seul fait, dont la durée est justement ce qui le distingue. Le détecteur
+// découpe donc chaque série en excursions, les suites de fenêtres passées au-dessus du quantile 95 de la machine
+// (c'est le dégroupement par séries de dépassements, Smith et Weissman 1994). Une excursion porte deux marques :
+// son volume total et sa durée. Chacune a son compteur de surprise (mathx.Tail), et c'est l'excursion entière qui
+// est jugée, à mesure qu'elle grossit. Son total ne faisant que croître, la juger à chaque fenêtre revient à la
+// juger une fois sur sa valeur finale : le nombre de tests est le nombre d'excursions, pas le nombre de fenêtres.
+//
+// Une machine seule montre peu d'excursions. L'échelle de leurs excès est donc mise en commun entre toutes les
+// machines (mathx.Pool), chacune gardant ses propres seuils. Et tant qu'une machine n'a pas d'histoire, elle est
+// jugée d'après celle des autres, avec un seuil cent fois plus exigeant : différer de ses voisines est moins
+// probant que différer de soi-même.
+//
+// Ce modèle de queue est prudent : sur des volumes dont le logarithme a une queue plus légère que l'exponentielle,
+// il annonce des probabilités bien trop grandes, et un seuil qu'on en tirerait directement laisserait passer de
+// vrais écarts. Chaque marque a donc son étalonnage (mathx.Calibrator), commun à toutes les machines : la
+// probabilité annoncée pour une excursion y est rangée parmi celles des excursions passées du réseau entier, et
+// c'est ce rang qui est comparé au seuil. Le nombre de fausses alertes suit alors le budget demandé, que le modèle
+// soit trop prudent ou pas assez.
+//
+// Enfin, un fait rare qui se répète cesse d'en être un. Chaque excursion jugée anormale entre dans le modèle avec
+// la taille d'un dépassement ordinaire, et une seule fois quelle que soit sa durée : la sauvegarde nocturne alerte
+// les premières nuits, puis devient une habitude.
+type Behavior struct {
+	env    *env
+	hosts  map[netip.Addr]*behHost
+	order  []netip.Addr // machines dans l'ordre de leur découverte : le parcours doit être reproductible
+	active []netip.Addr
+	groups [featN]group
+	pace   pace
+	rng    *rand.Rand
+	bins   int
+
+	dropped    uint64
+	alerts     uint64
+	excursions uint64
+}
+
+type feat int
+
+const (
+	featUpload feat = iota
+	featFlowsOut
+	featFanout
+	featFlowsIn
+	featN
+)
+
+var featNames = [featN]string{"upload", "flows_out", "fanout", "flows_in"}
+
+// group est ce que toutes les machines partagent pour une grandeur.
+type group struct {
+	bins, vol, dur   *mathx.Tail
+	volPool, durPool mathx.Pool
+	volCal, durCal   *mathx.Calibrator // ce que valent, en fréquence, les probabilités annoncées pour chaque marque
+}
+
+// series suit une grandeur d'une machine.
+type series struct {
+	bins *mathx.Tail // valeurs des fenêtres actives : son seuil délimite les excursions
+	vol  *mathx.Tail // marques : logarithme du volume total d'une excursion
+	dur  *mathx.Tail // marques : logarithme de sa durée, en fenêtres
+
+	open        bool
+	total       float64
+	first, last int // numéros de la première et de la dernière fenêtre au-dessus du seuil
+	miss        int
+	bits        float64 // surprise au dernier signalement de l'excursion en cours
+	seen        bool
+	top         sketch.Heavy
+}
+
+type behHost struct {
+	upload, flowsOut, flowsIn float64
+	peers                     sketch.Distinct
+	topDst, topSrc            sketch.Heavy
+	active                    bool
+	series                    [featN]*series
+	last                      int64
+}
+
+const (
+	binLevel   = 0.95 // une fenêtre au-dessus de ce quantile ouvre ou prolonge une excursion
+	binWindow  = 400  // fenêtres actives sur lesquelles ce quantile est pris
+	binInit    = 120  // fenêtres actives avant qu'une machine ait son propre seuil
+	markTop    = 32
+	markWindow = 2000 // excursions dont une machine se souvient
+	markInit   = 30
+	markFloor  = 0.15 // en logarithme : des écarts de moins de 15 % ne fondent aucun modèle de queue
+	markKappa  = 20   // poids de l'a priori du groupe, en excès
+	runGap     = 2    // fenêtres sous le seuil qui ferment une excursion
+	popPenalty = 0.01
+	calTop     = 192
+	calWindow  = 32768 // excursions jugées dont l'étalonnage se souvient
+	calInit    = 200
+	calFloor   = 0.25 // en nats de score : le quart de ce que donnerait un modèle exact
+	behIdleMs  = 7 * 86_400_000
+	// flaggedEvery : pendant une excursion jugée anormale, une fenêtre sur dix seulement instruit le seuil. Un
+	// changement de régime est ainsi admis en quelques heures plutôt qu'en vingt minutes.
+	flaggedEvery = 10
+)
+
+// newBins suit un quantile fixe des dernières fenêtres actives : il lui faut garder (1 − niveau) × fenêtre valeurs.
+func newBins(window int) *mathx.Tail {
+	m := mathx.NewTail(int(math.Ceil((1-binLevel)*float64(window)))+1, window, binInit, markFloor)
+	m.Level = binLevel
+	return m
+}
+
+func newBehavior(e *env) *Behavior {
+	d := &Behavior{env: e, hosts: map[netip.Addr]*behHost{}, rng: rand.New(rand.NewPCG(e.Seed, 0x6e7477))}
+	for i := range d.groups {
+		g := &d.groups[i]
+		g.bins = newBins(10 * binWindow)
+		g.vol = mathx.NewTail(markTop, 2*markWindow, 2*markInit, markFloor)
+		g.dur = mathx.NewTail(markTop, 2*markWindow, 2*markInit, markFloor)
+		g.volCal = mathx.NewCalibrator(calTop, calWindow, calInit, calFloor)
+		g.durCal = mathx.NewCalibrator(calTop, calWindow, calInit, calFloor)
+	}
+	return d
+}
+
+func newSeries(g *group) *series {
+	s := &series{
+		bins: newBins(binWindow),
+		vol:  mathx.NewTail(markTop, markWindow, markInit, markFloor),
+		dur:  mathx.NewTail(markTop, markWindow, markInit, markFloor),
+	}
+	s.vol.Pool, s.vol.Kappa = &g.volPool, markKappa
+	s.dur.Pool, s.dur.Kappa = &g.durPool, markKappa
+	return s
+}
+
+func (d *Behavior) Name() string { return "behavior" }
+
+func (d *Behavior) host(a netip.Addr, seen int64) *behHost {
+	h := d.hosts[a]
+	if h == nil {
+		if len(d.hosts) >= d.env.MaxHosts {
+			d.dropped++
+			return nil
+		}
+		h = &behHost{}
+		d.hosts[a] = h
+		d.order = append(d.order, a)
+	}
+	if !h.active {
+		h.active = true
+		d.active = append(d.active, a)
+	}
+	h.last = seen
+	return h
+}
+
+func (d *Behavior) Flow(r *flow.Record) {
+	srcLocal, dstLocal := d.env.Local.Contains(r.Src), d.env.Local.Contains(r.Dst)
+	if srcLocal {
+		if h := d.host(r.Src, r.Seen); h != nil {
+			h.flowsOut++
+			if flow.Unicast(r.Dst) {
+				h.peers.Add(sketch.HashAddr(r.Dst, d.env.Seed))
+				if !dstLocal {
+					h.upload += float64(r.Bytes)
+					h.topDst.Add(r.Dst, float64(r.Bytes))
+				}
+			}
+		}
+	}
+	if dstLocal {
+		if h := d.host(r.Dst, r.Seen); h != nil {
+			h.flowsIn++
+			h.topSrc.Add(r.Src, 1)
+		}
+	}
+}
+
+// judge confronte une marque au compteur de la machine, ou à celui du groupe tant que le sien n'est pas prêt. Il
+// renvoie la probabilité que le modèle annonce, la base du jugement (vide si personne ne peut juger) et le quantile
+// de référence. Face au groupe, la probabilité est multipliée par cent : c'est le seuil cent fois plus exigeant.
+func judge(own, pop *mathx.Tail, x float64) (p float64, basis string, usual float64) {
+	switch {
+	case own.Ready():
+		return own.P(x), "own history", own.Threshold()
+	case pop.Ready():
+		return math.Min(1, pop.P(x)/popPenalty), "peer group", pop.Threshold()
+	}
+	return 1, "", 0
+}
+
+// learn range une marque dans le compteur de la machine et dans celui du groupe. lim est la probabilité que le
+// modèle doit annoncer pour alerter : au-delà, la marque est tempérée (voir mathx.Tail.Temper). Une machine sans
+// histoire s'en remet au groupe pour savoir ce qui est plausible.
+func learn(own, pop *mathx.Tail, x, lim float64) {
+	xo := x
+	if !own.Ready() && pop.Ready() {
+		xo = pop.Temper(x, lim*popPenalty)
+	}
+	own.ObserveTempered(xo, lim)
+	pop.ObserveTempered(x, lim)
+}
+
+func (d *Behavior) Bin(end int64) {
+	d.bins++
+	// Deux marques sont jugées par excursion : chacune reçoit la moitié du seuil (Bonferroni).
+	q := d.pace.q(d.env.budget, d.env.binsPerDay) / 2
+	for _, addr := range d.active {
+		h := d.hosts[addr]
+		vals := [featN]float64{h.upload, h.flowsOut, h.peers.Count(), h.flowsIn}
+		for f, v := range vals {
+			if v > 0 {
+				d.step(addr, h, feat(f), v, q)
+			}
+		}
+	}
+	d.active = d.active[:0]
+
+	// Recensement : chaque groupe refait le compte de ce que ses machines savent de l'échelle des excès.
+	for f := range d.groups {
+		d.groups[f].volPool.Reset()
+		d.groups[f].durPool.Reset()
+	}
+	kept := d.order[:0]
+	for _, addr := range d.order {
+		h := d.hosts[addr]
+		if !h.active && end-h.last > behIdleMs {
+			delete(d.hosts, addr)
+			continue
+		}
+		kept = append(kept, addr)
+		for f, s := range h.series {
+			if s == nil {
+				continue
+			}
+			d.groups[f].volPool.Add(s.vol)
+			d.groups[f].durPool.Add(s.dur)
+			// Une machine qui se tait est sous son seuil : son excursion finit par se fermer.
+			if s.open && !s.seen {
+				if s.miss++; s.miss >= runGap {
+					d.closeExcursion(s, &d.groups[f], q)
+				}
+			}
+			s.seen = false
+		}
+		if h.active {
+			h.upload, h.flowsOut, h.flowsIn, h.active = 0, 0, 0, false
+			h.peers.Reset()
+			h.topDst.Reset()
+			h.topSrc.Reset()
+		}
+	}
+	d.order = kept
+	d.pace.close(d.env.binsPerDay)
+}
+
+// step fait avancer une grandeur d'une fenêtre où elle vaut v > 0.
+func (d *Behavior) step(addr netip.Addr, h *behHost, f feat, v, q float64) {
+	g := &d.groups[f]
+	s := h.series[f]
+	if s == nil {
+		s = newSeries(g)
+		h.series[f] = s
+	}
+	s.seen = true
+	x := math.Log(v)
+	if f != featUpload {
+		// Les comptes sont entiers : un tirage uniforme les étale sur [v, v+1) pour que le seuil ne bute pas sur
+		// une marche d'escalier.
+		x = math.Log(v + d.rng.Float64())
+	}
+	u := math.Inf(1)
+	switch {
+	case s.bins.Ready():
+		u = s.bins.Threshold()
+	case g.bins.Ready():
+		u = g.bins.Threshold()
+	}
+	if !(x > u) {
+		s.bins.Observe(x)
+		g.bins.Observe(x)
+		if s.open {
+			if s.miss++; s.miss >= runGap {
+				d.closeExcursion(s, g, q)
+			}
+		}
+		return
+	}
+	if s.open && float64(d.bins-s.first) >= d.env.binsPerDay {
+		// Une excursion ne dure pas plus d'un jour : au-delà, c'est un nouveau régime, qu'il faut laisser apprendre.
+		d.closeExcursion(s, g, q)
+	}
+	if !s.open {
+		s.open, s.total, s.first, s.bits = true, 0, d.bins, 0
+		s.top.Reset()
+		d.pace.add(1)
+		d.excursions++
+	}
+	s.miss, s.last = 0, d.bins
+	s.total += v
+	switch f {
+	case featUpload:
+		if k, w := h.topDst.Top(); k.IsValid() {
+			s.top.Add(k, w)
+		}
+	case featFlowsIn:
+		if k, w := h.topSrc.Top(); k.IsValid() {
+			s.top.Add(k, w)
+		}
+	}
+	length := float64(s.last - s.first + 1)
+	mv, basisV, usualV := judge(s.vol, g.vol, math.Log(s.total))
+	md, basisD, usualD := judge(s.dur, g.dur, math.Log(length))
+	// Des deux marques, on retient la plus surprenante une fois étalonnée.
+	p, basis, usual, byDuration := g.volCal.P(mv), basisV, usualV, false
+	if pd := g.durCal.P(md); pd < p {
+		p, basis, usual, byDuration = pd, basisD, usualD, true
+	}
+	flagged := s.bits > 0
+	if p < q {
+		if bits := mathx.SurpriseBits(p); !flagged || bits >= 1.5*s.bits {
+			s.bits = bits
+			d.report(addr, s, f, byDuration, p, q, basis, math.Exp(usual), length)
+		}
+		flagged = true
+	}
+	if !flagged || (d.bins-s.first)%flaggedEvery == flaggedEvery-1 {
+		s.bins.Observe(x)
+		g.bins.Observe(x)
+	}
+}
+
+// closeExcursion range une excursion terminée dans les modèles de marques.
+func (d *Behavior) closeExcursion(s *series, g *group, q float64) {
+	s.open = false
+	length := float64(s.last - s.first + 1)
+	m := math.Log(s.total)
+	limV, limD := g.volCal.Limit(q), g.durCal.Limit(q)
+	// L'étalonnage retient ce que le modèle disait de l'excursion à son terme, avant qu'elle ne l'instruise.
+	if p, basis, _ := judge(s.vol, g.vol, m); basis != "" {
+		g.volCal.ObserveTempered(p, q)
+	}
+	if p, basis, _ := judge(s.dur, g.dur, math.Log(length)); basis != "" {
+		g.durCal.ObserveTempered(p, q)
+	}
+	// La durée est un nombre entier de fenêtres : un tirage uniforme l'étale, comme les comptes.
+	learn(s.vol, g.vol, m, limV)
+	learn(s.dur, g.dur, math.Log(length+d.rng.Float64()), limD)
+}
+
+func (d *Behavior) report(addr netip.Addr, s *series, f feat, byDuration bool, p, limit float64, basis string, usual, length float64) {
+	d.alerts++
+	binSec := float64(d.env.BinMs) / 1000
+	took := humanDuration(length * binSec)
+	bits := mathx.SurpriseBits(p)
+	a := &alert.Alert{
+		Detector: "behavior", Subject: addr.String(), SubjectAddr: addr, Surprise: bits, Severity: severityFor(bits, limit),
+		Key: "behavior|" + featNames[f] + "|" + addr.String(),
+		Details: map[string]any{
+			"feature": featNames[f], "total": math.Round(s.total), "duration_s": length * binSec, "compared_to": basis,
+		},
+	}
+	amount := func(v float64) string {
+		if f == featUpload {
+			return humanBytes(v)
+		}
+		return fmt.Sprintf("%.0f", v)
+	}
+	var did, doing string
+	switch f {
+	case featUpload:
+		did, doing = "uploaded %s to the outside in %s", "has been uploading to the outside above its usual rate for %s (%s so far)"
+	case featFlowsOut:
+		did, doing = "opened %s flows in %s", "has been opening flows above its usual rate for %s (%s so far)"
+	case featFanout:
+		did, doing = "reached %s host contacts in %s", "has been contacting hosts above its usual rate for %s (%s so far)"
+	case featFlowsIn:
+		did, doing = "received %s flows in %s", "has been receiving flows above its usual rate for %s (%s so far)"
+	}
+	if byDuration {
+		a.Summary = fmt.Sprintf(doing+"; such bursts rarely last more than %s", took, amount(s.total), humanDuration(usual*binSec))
+		a.Details["trigger"], a.Details["usual_high_s"] = "duration", round1(usual*binSec)
+	} else {
+		a.Summary = fmt.Sprintf(did+"; its bursts rarely exceed %s", amount(s.total), took, amount(usual))
+		a.Details["trigger"], a.Details["usual_high"] = "volume", math.Round(usual)
+	}
+	if k, w := s.top.Top(); k.IsValid() && w >= s.total/4 {
+		a.Peer, a.PeerAddr = k.String(), k
+		if f == featUpload {
+			a.Summary += fmt.Sprintf(", at least %.0f%% of it went to %s", math.Min(100*w/s.total, 100), k)
+		} else {
+			a.Summary += fmt.Sprintf(", at least %.0f%% of them came from %s", math.Min(100*w/s.total, 100), k)
+		}
+	}
+	a.Summary += " (judged against its " + basis + ")"
+	d.env.raise(a)
+}
+
+func (d *Behavior) Stats() map[string]any {
+	ready := 0
+	for _, h := range d.hosts {
+		if s := h.series[featFlowsOut]; s != nil && s.vol.Ready() {
+			ready++
+		}
+	}
+	q := d.pace.q(d.env.budget, d.env.binsPerDay) / 2
+	out := map[string]any{
+		"hosts": len(d.hosts), "hosts_with_own_baseline": ready, "peer_group_ready": d.groups[featFlowsOut].vol.Ready(),
+		"excursions": d.excursions, "alerts": d.alerts, "hosts_dropped": d.dropped, "p_threshold": q,
+	}
+	for f := range d.groups {
+		g := &d.groups[f]
+		// Échelle commune des excès, en logarithme : plus elle est grande, plus la queue de la grandeur est lourde,
+		// et plus il faut s'écarter de l'habitude pour surprendre.
+		out[featNames[f]+"_volume_scale"] = math.Round(g.volPool.Mean()*100) / 100
+		out[featNames[f]+"_duration_scale"] = math.Round(g.durPool.Mean()*100) / 100
+		// Probabilité que le modèle doit annoncer pour alerter : p_threshold si le modèle est exact, davantage s'il
+		// est prudent.
+		out[featNames[f]+"_volume_model_p"] = g.volCal.Limit(q)
+		out[featNames[f]+"_duration_model_p"] = g.durCal.Limit(q)
+	}
+	return out
+}

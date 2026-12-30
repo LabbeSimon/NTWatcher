@@ -49,3 +49,22 @@ func TestHashSeparatesFamiliesAndSeeds(t *testing.T) {
 		t.Fatal("endpoint hash ignores port or protocol")
 	}
 }
+
+func TestHeavyFindsDominantKey(t *testing.T) {
+	var h Heavy
+	big := netip.MustParseAddr("203.0.113.9")
+	for i := 0; i < 5000; i++ {
+		h.Add(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), 1)
+		if i%4 == 0 {
+			h.Add(big, 2) // un tiers du poids total, noyé parmi cinq mille clés
+		}
+	}
+	k, w := h.Top()
+	if k != big || w <= 0 || w > 2500 {
+		t.Fatalf("Top = %v (%v)", k, w)
+	}
+	h.Reset()
+	if k, _ := h.Top(); k.IsValid() {
+		t.Fatal("Reset left a key")
+	}
+}

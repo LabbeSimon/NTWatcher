@@ -113,3 +113,59 @@ func (d *Distinct) Reset() {
 		d.dense = false
 	}
 }
+
+const heavyK = 8
+
+// Heavy retient les clés les plus lourdes d'un flot pondéré, en mémoire fixe (Misra et Gries, 1982). Toute clé qui
+// pèse plus d'un neuvième du total y figure à coup sûr ; le poids rendu est une borne inférieure du vrai.
+type Heavy struct {
+	keys [heavyK]netip.Addr
+	w    [heavyK]float64
+	n    int
+}
+
+// Add ajoute le poids w à la clé k.
+func (h *Heavy) Add(k netip.Addr, w float64) {
+	for i := 0; i < h.n; i++ {
+		if h.keys[i] == k {
+			h.w[i] += w
+			return
+		}
+	}
+	if h.n < heavyK {
+		h.keys[h.n], h.w[h.n] = k, w
+		h.n++
+		return
+	}
+	lo := 0
+	for i := 1; i < heavyK; i++ {
+		if h.w[i] < h.w[lo] {
+			lo = i
+		}
+	}
+	// Table pleine : on retire le même poids à tout le monde, nouvelle clé comprise, et le plus léger cède sa place.
+	m := min(w, h.w[lo])
+	for i := range h.w {
+		h.w[i] -= m
+	}
+	if w > m {
+		h.keys[lo], h.w[lo] = k, w-m
+	}
+}
+
+// Top renvoie la clé la plus lourde et son poids ; la clé est invalide si rien n'a été ajouté.
+func (h *Heavy) Top() (netip.Addr, float64) {
+	best := -1
+	for i := 0; i < h.n; i++ {
+		if best < 0 || h.w[i] > h.w[best] {
+			best = i
+		}
+	}
+	if best < 0 {
+		return netip.Addr{}, 0
+	}
+	return h.keys[best], h.w[best]
+}
+
+// Reset vide la table.
+func (h *Heavy) Reset() { h.n = 0 }
